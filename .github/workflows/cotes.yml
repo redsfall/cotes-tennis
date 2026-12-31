@@ -2,7 +2,7 @@ name: Relevé des cotes
 
 on:
   schedule:
-    - cron: "4-59/10 * * * *"   # toutes les 10 minutes environ, GitHub peut prendre du retard
+    - cron: "7,17,27,37,47,57 * * * *"   # toutes les 10 minutes environ, GitHub peut prendre du retard
   workflow_dispatch:
   push:
     branches: [main]
