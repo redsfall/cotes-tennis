@@ -100,7 +100,7 @@ button { cursor: pointer; }
 .fold { font-size: 11px; }
 
 /* Match */
-.match { display: grid; grid-template-columns: 32px 72px minmax(0, 1fr) auto 52px 118px 30px; align-items: center; min-height: 47px;
+.match { display: grid; grid-template-columns: 32px 78px minmax(0, 1fr) auto 52px 118px 30px; align-items: center; min-height: 47px;
   border-bottom: 1px solid var(--line); cursor: pointer; }
 .match:hover { background: var(--hover); }
 .when { text-align: center; color: var(--mid); font-size: 12.5px; line-height: 1.35; }
@@ -117,6 +117,7 @@ button { cursor: pointer; }
 .score > div { width: 27px; text-align: center; color: var(--soft); line-height: 22px; }
 .score .sets { color: var(--ink); font-weight: 700; }
 .score .now, .live-row .score .sets { color: var(--live); }
+.score .games { width: 32px; color: var(--mid); }
 .score .points { width: 32px; margin-left: auto; }
 .score .points span { display: inline-block; min-width: 22px; border-radius: 3px; line-height: 17px; }
 .score .points .ahead { background: var(--live-bg); color: var(--live); font-weight: 700; }

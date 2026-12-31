@@ -223,8 +223,10 @@ function scoreCells(m) {
   if (!s) return m.state === "closed" ? null : h("div", { class: "score" }, h("div", { class: "sets" }, "-", h("br"), "-"));
   const cell = (cls, a, b) => h("div", { class: cls }, a, h("br"), b);
   const cells = [];
+  const total = s.games && !s.sets.length;     // détail des sets inconnu : total de jeux
   if (s.won) cells.push(cell("sets", s.won[0], s.won[1]));
   s.sets.forEach((set, i) => cells.push(cell(m.state === "live" && i === s.sets.length - 1 ? "now" : null, set[0], set[1])));
+  if (total) cells.push(h("div", { class: "games", title: "Total de jeux gagnés. L'API ne donne pas le détail des sets de ce match." }, s.games[0], h("br"), s.games[1]));
   if (s.points) {
     const value = { 0: 0, 15: 1, 30: 2, 40: 3, A: 4 };
     const rank = s.points.map((p) => (p in value ? value[p] : Number(p) || 0));
@@ -234,14 +236,22 @@ function scoreCells(m) {
   return h("div", { class: "score" }, ...cells);
 }
 
+function scoreText(s) {
+  if (!s) return "";
+  const parts = [];
+  if (s.won) parts.push(`sets ${s.won.join("-")}`);
+  if (s.sets.length) parts.push(s.sets.map((x) => x.join("-")).join(", "));
+  else if (s.games) parts.push(`total de jeux ${s.games.join("-")}`);
+  return parts.length ? ` : ${parts.join(" ; ")}` : "";
+}
+
 function matchRow(m, showDay, showTournament) {
   const open = () => showDetail(m.id);
-  const won = m.state === "closed" && m.score && m.score.won;
-  const winner = won && won[0] !== won[1] ? (won[0] > won[1] ? "home" : "away") : null;
+  const winner = m.score ? m.score.winner : null;
   const player = (side, tag, props, ...more) => h(tag, props, h("span", { class: winner === side ? "win" : null }, m[side]),
     m.score && m.score.server === side ? h("i", { class: "ball", title: "Au service" }) : null, ...more);
   const when = m.state === "live" ? [h("span", { class: "live" }, m.state_label)]
-    : m.state === "closed" ? [m.state_label] : [m.start.time, m.state_label ? h("small", {}, m.state_label) : null];
+    : m.state === "closed" ? [m.state_label, m.score && m.score.games && !m.score.sets.length ? h("small", {}, "total de jeux") : null] : [m.start.time, m.state_label ? h("small", {}, m.state_label) : null];
   if (showDay) when.push(h("small", {}, shortDay(m.start.day)));
   return h("div", { class: classes("match", m.state === "live" && "live-row", m.state === "closed" && "done"), onclick: open },
     star(`m${m.id}`, "Suivre ce match"),
@@ -482,7 +492,7 @@ async function showDetail(id) {
   dialog.replaceChildren(
     h("div", { class: "sheet-head" },
       h("div", {}, h("h2", { id: "detail-title" }, `${m.home} contre ${m.away}`),
-        h("p", {}, `${m.tournament || "Tournoi non communiqué"} (${kind})`), h("p", {}, `${dayName(m.start.day, true)} à ${m.start.time}${m.state_label ? `. ${m.state_label}` : ""}`)),
+        h("p", {}, `${m.tournament || "Tournoi non communiqué"} (${kind})`), h("p", {}, `${dayName(m.start.day, true)} à ${m.start.time}${m.state_label ? `. ${m.state_label}` : ""}${scoreText(m.score)}`)),
       h("button", { type: "button", class: "pill", onclick: () => dialog.close() }, "Fermer")),
     h("div", { class: "sheet" }, ...summary(m).filter(Boolean),
       h("h3", {}, "Évolution de la cote moyenne"), chart(m),
