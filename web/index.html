@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cotes tennis</title>
+  <meta name="robots" content="noindex, nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="enligne.css">
+  <script src="theme.js"></script>
+</head>
+<body>
+  <div id="lock" class="lock">
+    <h1><img src="icon.svg" alt="" width="30" height="30">Cotes tennis</h1>
+    <form id="lock-form" hidden>
+      <label>Mot de passe
+        <input id="password" type="password" autocomplete="current-password" required></label>
+      <label class="check"><input id="remember" type="checkbox" checked> Rester connecté sur cet appareil</label>
+      <button id="lock-button" type="submit">Ouvrir</button>
+    </form>
+    <p id="lock-message" role="status">Chargement…</p>
+  </div>
+
+  <div id="site" hidden>
+  <header class="top">
+    <div class="wrap">
+      <h1><img src="icon.svg" alt="" width="22" height="22">Cotes tennis</h1>
+      <p id="status" class="status" role="status">Chargement…</p>
+      <button id="refresh" type="button" class="pill">Actualiser</button>
+      <button id="theme" type="button" class="pill">Mode clair</button>
+    </div>
+  </header>
+  <nav class="sports" aria-label="Compétitions"><div id="categories" class="wrap"></div></nav>
+
+  <main class="wrap">
+    <aside class="warning">
+      <div><strong>Les jeux d'argent et de hasard peuvent être dangereux : pertes d'argent, conflits familiaux,
+        addiction…</strong> Conseils sur joueurs-info-service.fr (09 74 75 13 13, appel non surtaxé).</div>
+      <span aria-label="Interdit aux moins de 18 ans">18+</span>
+    </aside>
+
+    <div id="notice" class="notice" hidden></div>
+
+    <section class="panel">
+      <div class="bar">
+        <div id="tabs" class="tabs" role="group" aria-label="Matchs affichés"></div>
+        <div class="date">
+          <button id="day-before" type="button" aria-label="Jour précédent">‹</button>
+          <label><span id="day-label"></span>
+            <input id="day" type="date" aria-label="Choisir une date"></label>
+          <button id="day-after" type="button" aria-label="Jour suivant">›</button>
+        </div>
+      </div>
+
+      <div class="controls">
+        <input id="search" type="search" placeholder="Rechercher un joueur ou un tournoi" aria-label="Rechercher un joueur ou un tournoi" autocomplete="off">
+        <select id="surface" aria-label="Surface">
+          <option value="">Toutes surfaces</option>
+          <option value="hard">Dur</option>
+          <option value="clay">Terre battue</option>
+          <option value="grass">Gazon</option>
+          <option value="indoor">Dur en salle</option>
+          <option value="none">Surface non précisée</option>
+        </select>
+        <select id="level" aria-label="Niveau ITF">
+          <option value="">Tous niveaux ITF</option>
+          <option>M15</option><option>M25</option>
+          <option>W15</option><option>W35</option><option>W50</option><option>W75</option><option>W100</option>
+        </select>
+        <select id="draw" aria-label="Qualifications">
+          <option value="">Avec qualifications</option>
+          <option value="main">Sans qualifications</option>
+          <option value="quali">Qualifications seules</option>
+        </select>
+        <select id="book" aria-label="Cote affichée">
+          <option value="avg">Cote moyenne</option>
+          <option value="best">Meilleure cote</option>
+        </select>
+        <select id="sort" aria-label="Classement">
+          <option value="tournament">Par tournoi</option>
+          <option value="time">Par heure</option>
+        </select>
+        <label><input id="doubles" type="checkbox"> Doubles</label>
+      </div>
+
+      <div id="matches"></div>
+    </section>
+
+    <footer>
+      <p><b>Ouv.</b> : première cote relevée par ce site avant le match. Elle peut différer de l'ouverture réelle du
+        bookmaker si le site n'était pas lancé à ce moment-là.</p>
+      <p><b>Pourcentage</b> : probabilité implicite tirée de la cote, marge des bookmakers retirée. Ce n'est pas une
+        prévision. Le favori est en vert.</p>
+      <p>Données PropLine, heures de Paris. Site personnel d'information. Les matchs affichés ne sont pas tous ouverts
+        aux paris en France.</p>
+      <p>Relevé automatique toutes les 10 minutes environ. <button id="lock-out" type="button" class="link">Se déconnecter de cet appareil</button></p>
+    </footer>
+  </main>
+
+  <dialog id="detail" aria-labelledby="detail-title"></dialog>
+  </div>
+  <script src="enligne.js"></script>
+</body>
+</html>
