@@ -1,0 +1,59 @@
+name: Relevé des cotes
+
+on:
+  schedule:
+    - cron: "4-59/10 * * * *"   # toutes les 10 minutes environ, GitHub peut prendre du retard
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: cotes
+  cancel-in-progress: false
+
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Reprendre l'historique chiffré
+        uses: actions/cache/restore@v6
+        with:
+          path: etat
+          key: etat-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: etat-
+
+      - run: pip install -q -r requirements.txt
+
+      - name: Relever les cotes et fabriquer la page
+        run: python publier.py
+        env:
+          PROPLINE_API_KEY: ${{ secrets.PROPLINE_API_KEY }}
+          SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
+
+      - name: Garder l'historique chiffré
+        uses: actions/cache/save@v6
+        with:
+          path: etat
+          key: etat-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - id: pages
+        uses: actions/deploy-pages@v5
