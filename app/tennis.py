@@ -1,6 +1,7 @@
 """Règles métier : conversion des cotes, moyenne, probabilités, compétitions et surfaces."""
 import re
 import unicodedata
+from functools import lru_cache
 from statistics import median
 
 # --- Cotes ------------------------------------------------------------------
@@ -74,6 +75,61 @@ def probabilities(home, away):
     return {"home": round(100 * raw_home / total, 1), "away": round(100 * raw_away / total, 1),
             "raw_home": round(100 * raw_home, 1), "raw_away": round(100 * raw_away, 1),
             "margin": round(100 * (total - 1), 1)}
+
+
+# --- Résultats ------------------------------------------------------------------
+
+SET_SCORES = [(6, n) for n in range(5)] + [(7, 5), (7, 6)]
+SET_SCORES += [(b, a) for a, b in SET_SCORES]
+
+
+def set_winner(games):
+    """Vainqueur d'un set terminé (« home » ou « away »), sinon None."""
+    return ("home" if games[0] > games[1] else "away") if tuple(games) in SET_SCORES else None
+
+
+@lru_cache(maxsize=4000)
+def possible_results(total, seen=(), need=2):
+    """Toutes les suites de sets donnant ce total de jeux, compte tenu des sets vus en direct.
+
+    Après un match, l'API ne donne que le total de jeux (12-5). On n'en déduit que ce qui est certain.
+    """
+    found = []
+
+    def play(sets, left, won):
+        if max(won) == need:
+            if left == (0, 0):
+                found.append(tuple(sets))
+            return
+        i = len(sets)
+        for score in SET_SCORES:
+            rest = (left[0] - score[0], left[1] - score[1])
+            if min(rest) < 0:
+                continue
+            if i < len(seen):
+                done = set_winner(seen[i]) is not None
+                if (done and score != seen[i]) or score[0] < seen[i][0] or score[1] < seen[i][1]:
+                    continue
+            home = score[0] > score[1]
+            play(sets + [score], rest, (won[0] + home, won[1] + (not home)))
+
+    play([], total, (0, 0))
+    return [sets for sets in found if len(sets) >= len(seen)]
+
+
+def read_result(total, seen=(), need=2):
+    """-> (vainqueur, sets gagnés, détail des sets) ; None pour ce qui n'est pas certain."""
+    options = possible_results(tuple(total), tuple(map(tuple, seen)), need)
+    if not options and seen:
+        options = possible_results(tuple(total), (), need)
+    counts = {(sum(a > b for a, b in sets), sum(a < b for a, b in sets)) for sets in options}
+    winners = {"home" if a > b else "away" for a, b in counts}
+    return (winners.pop() if len(winners) == 1 else None,
+            list(counts.pop()) if len(counts) == 1 else None,
+            [list(s) for s in options[0]] if len(options) == 1 else None)
+
+
+SLAMS = re.compile(r"australian open|roland garros|french open|wimbledon|us open", re.I)
 
 
 # --- Compétitions -------------------------------------------------------------
@@ -192,16 +248,22 @@ def tournament_label(tournament, category, level, start, stages):
     return " ".join(filter(None, (level, place))) or tournament, level
 
 
+@lru_cache(maxsize=20000)
 def name_words(name):
     return {w for w in plain(name).split() if len(w) >= 4}
 
 
 def same_match(a, b):
-    """Même affiche écrite autrement : « C. Hemery - Y. Kadiri H. » et « Calvin Hemery - Youssef Kadiri Hassani »."""
+    """Même affiche écrite autrement : « C. Hemery - Y. Kadiri H. » et « Calvin Hemery - Youssef Kadiri Hassani ».
+
+    -> None, « same » ou « flipped » (joueurs donnés dans l'autre sens).
+    """
     if ("/" in a[0]) != ("/" in b[0]):
-        return False
+        return None
     a1, a2, b1, b2 = map(name_words, (*a, *b))
-    return bool((a1 & b1 and a2 & b2) or (a1 & b2 and a2 & b1))
+    if a1 & b1 and a2 & b2:
+        return "same"
+    return "flipped" if a1 & b2 and a2 & b1 else None
 
 
 def venue_key(tournament, category):

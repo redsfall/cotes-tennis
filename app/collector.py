@@ -22,7 +22,8 @@ def _flag(value):
 
 
 def _valid(event):
-    return bool(event.get("id") and event.get("home_team") and event.get("away_team")
+    named = all(any(c.isalpha() for c in event.get(k) or "") for k in ("home_team", "away_team"))
+    return bool(event.get("id") and named
                 and not event.get("is_outright") and db.parse_iso(event.get("commence_time")))
 
 
@@ -116,7 +117,11 @@ def save_scores(rows):
             play = row.get("situation") if isinstance(row.get("situation"), dict) else {}
             live_state = json.dumps({"period": row.get("period"), "sets": play.get("sets"),
                                      "points": play.get("points"), "server": play.get("server")}) if play else None
-            # Le détail des sets n'est donné qu'en direct : on garde le dernier connu.
+            # Le détail des sets n'est donné qu'en direct : on garde le dernier connu, marqué comme ancien.
+            if live_state is None:
+                known = con.execute("SELECT live_state FROM matches WHERE id=?", (str(row.get("id")),)).fetchone()
+                if known and known["live_state"]:
+                    live_state = json.dumps({"sets": json.loads(known["live_state"]).get("sets"), "old": True})
             con.execute("UPDATE matches SET status=?, home_score=?, away_score=?, "
                         "live_state=COALESCE(?, live_state) WHERE id=?",
                         (row.get("status") or ("final" if row.get("completed") else None),
@@ -211,7 +216,11 @@ class Collector:
             events_due = self._due(con, "events_at", EVENTS_EVERY) or (
                 unknown and self._due(con, "events_at", 290))
             playing = con.execute("SELECT 1 FROM matches WHERE live=1 LIMIT 1").fetchone()
-            scores_due = playing or self._due(con, "scores_at", SCORES_EVERY)
+            # Match commencé sans résultat : on redemande les scores à chaque passage.
+            waiting = con.execute("SELECT 1 FROM matches WHERE commence<=? AND commence>? AND (status IS NULL OR "
+                                  "status IN ('upcoming', 'in_progress')) LIMIT 1",
+                                  (now, db.iso(db.now_utc() - timedelta(hours=8)))).fetchone()
+            scores_due = playing or waiting or self._due(con, "scores_at", SCORES_EVERY)
         if events_due:
             rows = propline.events()
             save_events(rows if isinstance(rows, list) else [], now)

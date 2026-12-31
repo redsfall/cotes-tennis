@@ -62,54 +62,56 @@ def day_bounds(day):
 
 
 STATUS = {"final": "Terminé", "retired": "Abandon", "walkover": "Forfait", "postponed": "Reporté",
-          "cancelled": "Annulé", "expired": "Terminé"}
+          "cancelled": "Annulé", "expired": "Score non fourni"}
+WAIT = 4 * 3600     # au-delà, sans nouvelle de l'API, le match est classé sans résultat
 
 
 def status_of(row, last_success):
     if row["status"] in STATUS:
         return "closed", STATUS[row["status"]]
-    if row["live"]:
+    if row["live"] or row["status"] == "in_progress":
         try:
             period = str(json.loads(row["live_state"] or "{}").get("period") or "")
         except ValueError:
             period = ""
         return "live", (f"{period[4:]}. set" if period.startswith("Set ") else "En direct")
-    if row["commence"] <= db.iso(db.now_utc()):
-        gone = last_success and row["last_seen"] < last_success
-        return ("closed", "Terminé ou retiré") if gone else ("started", "Heure passée")
-    return "upcoming", None
+    late = (db.now_utc() - db.parse_iso(row["commence"])).total_seconds()
+    if late < 0:
+        return "upcoming", None
+    if row["cur_home"] is None and late > WAIT:
+        return "closed", "Score non fourni"
+    # Vu en direct puis plus rien : le résultat arrive en général au relevé suivant.
+    return "started", ("Résultat attendu" if row["live_state"] or row["cur_home"] is None else "Début attendu")
 
 
-def set_winner(games):
-    """Vainqueur d'un set terminé (« home » ou « away »), sinon None."""
-    home, away = games
-    high, low = max(home, away), min(home, away)
-    done = (high == 6 and low <= 4) or (high == 7 and low in (5, 6)) or (high >= 10 and high - low >= 2)
-    return ("home" if home > away else "away") if done else None
+def score_of(row, state, need=2):
+    """Score affichable. need : sets à gagner, ou None si le format n'est pas connu (doubles, UTR).
 
-
-def score_of(row, state):
-    """Score affichable. Un détail incomplet ou incohérent est masqué plutôt que deviné."""
+    Seul ce qui est certain est affiché : {won: sets gagnés, sets: détail, games: total de jeux, winner}.
+    """
     try:
         play = json.loads(row["live_state"] or "{}")
         sets = [[int(a), int(b)] for a, b in play.get("sets") or []][:5]
     except (ValueError, TypeError):
         play, sets = {}, []
-    won = None
-    if row["home_score"] is not None and row["away_score"] is not None and max(row["home_score"], row["away_score"]) <= 3:
-        won = [row["home_score"], row["away_score"]]
+    pair = None if row["home_score"] is None or row["away_score"] is None else [row["home_score"], row["away_score"]]
+    empty = {"won": None, "sets": [], "games": None, "winner": None, "server": None, "points": None}
     if state == "live":
         points = play.get("points")
-        return {"won": won, "sets": sets, "server": play.get("server"),
+        if play.get("old"):      # l'API ne donne plus le score : ne pas présenter l'ancien comme actuel
+            return empty
+        return {**empty, "won": pair if pair and max(pair) <= 3 else None, "sets": sets, "server": play.get("server"),
                 "points": points if isinstance(points, list) and len(points) == 2 else None}
-    if state != "closed" or row["status"] not in ("final", "retired"):
+    if state != "closed" or not pair or row["status"] not in ("final", "retired"):
         return None
-    winners = [set_winner(s) for s in sets]
-    complete = won and [winners.count("home"), winners.count("away")] == won and None not in winners
     if row["status"] == "retired":
-        won = won if complete else None      # après un abandon, l'API compte des jeux, pas des sets
-    return won and {"won": won, "sets": sets if complete else [], "server": None, "points": None}
-
+        return {**empty, "games": pair}
+    if max(pair) <= 3:      # déjà en sets
+        return {**empty, "won": pair, "winner": "home" if pair[0] > pair[1] else "away" if pair[1] > pair[0] else None}
+    if not need:
+        return {**empty, "games": pair}
+    winner, won, detail = tennis.read_result(pair, sets, need)
+    return {**empty, "won": won, "sets": detail or [], "games": pair, "winner": winner}
 
 def opening_rows(con, match_ids, book):
     """Première et dernière cote d'avant-match relevées, par match."""
@@ -147,25 +149,58 @@ def named(row, stages):
     return category, level, label
 
 
-def duplicates(rows):
-    """Matchs sans tournoi, isolés par un bookmaker qui écrit les noms autrement, déjà présents avec plus de cotes."""
-    full = [r for r in rows if r["tournament"] and r["cur_home"]]
-    hidden = set()
+DONE = ("final", "retired", "walkover")
+
+
+def merge(rows, seen, weight):
+    """Réunit les fiches d'un même match que l'API sépare quand un bookmaker écrit les noms autrement.
+
+    La fiche la plus complète est gardée et reprend le résultat connu de l'autre.
+    seen : dernière cote moyenne par match. weight : nombre de bookmakers vus par match.
+    """
+    rows = [dict(r) for r in rows if name_ok(r["home"]) and name_ok(r["away"])]
+    rows.sort(key=lambda r: (bool(r["tournament"]), weight.get(r["id"], 0), r["status"] in DONE), reverse=True)
+    kept = []
     for r in rows:
-        if r["tournament"] or (r["listed_books"] or 0) > 2:
-            continue
-        for other in full:
-            gap = abs((db.parse_iso(r["commence"]) - db.parse_iso(other["commence"])).total_seconds())
+        start = db.parse_iso(r["commence"])
+        for k in kept:
+            gap = abs((start - db.parse_iso(k["commence"])).total_seconds())
             if gap > 12 * 3600:
                 continue
-            # Rencontres entre pays : le nom du pays est traduit (« Kroatië »), on compare l'heure et les cotes.
-            translated = (gap == 0 and "h2h" in other["tournament"].lower() and r["cur_home"]
-                          and all(abs(r[k] / other[k] - 1) < 0.12 for k in ("cur_home", "cur_away")))
-            if translated or tennis.same_match((r["home"], r["away"]), (other["home"], other["away"])):
-                hidden.add(r["id"])
+            link = tennis.same_match((r["home"], r["away"]), (k["home"], k["away"]))
+            # Rencontres entre pays : le nom est traduit (« Kroatië »), on compare l'heure et les cotes.
+            if (not link and gap == 0 and not r["tournament"] and "h2h" in (k["tournament"] or "").lower()
+                    and weight.get(r["id"], 0) <= 2 and r["id"] in seen and k["id"] in seen
+                    and all(abs(a / b - 1) < 0.12 for a, b in zip(seen[r["id"]], seen[k["id"]]))):
+                link = "same"
+            if link:
+                take_result(k, r, link == "flipped")
                 break
-    return hidden
+        else:
+            kept.append(r)
+    return sorted(kept, key=lambda r: (r["commence"], r["id"]))
 
+
+def name_ok(name):
+    return any(c.isalpha() for c in name)
+
+
+def take_result(keep, other, flipped):
+    if keep["status"] in DONE or not (other["status"] in DONE or other["status"] == "in_progress"):
+        return
+    if keep["status"] == "in_progress" and other["status"] == "in_progress" and keep["live_state"]:
+        return
+    a, b = ("away_score", "home_score") if flipped else ("home_score", "away_score")
+    keep.update(status=other["status"], home_score=other[a], away_score=other[b])
+    if not flipped:
+        keep["live_state"] = other["live_state"] or keep["live_state"]
+
+
+def merge_data(con):
+    weight = {r[0]: r[1] for r in con.execute("SELECT match_id, COUNT(*) FROM quotes GROUP BY match_id")}
+    seen = {r["match_id"]: (r["home"], r["away"]) for r in con.execute(
+        "SELECT match_id, home, away FROM history WHERE id IN (SELECT MAX(id) FROM history WHERE book='*' GROUP BY match_id)")}
+    return seen, weight
 
 def describe(row, chosen, last_success, stages):
     category, level, label_name = named(row, stages)
@@ -177,7 +212,14 @@ def describe(row, chosen, last_success, stages):
     return {"id": row["id"], "home": row["home"], "away": row["away"], "start": stamp(row["commence"]),
             "tournament": label_name, "category": category, "level": level, "surface": surface,
             "surface_origin": origin, "qualifying": bool(row["qualifying"]), "doubles": bool(doubles),
-            "state": state, "state_label": label, "score": score_of(row, state)}
+            "state": state, "state_label": label, "score": score_of(row, state, sets_needed(row, category, doubles))}
+
+
+def sets_needed(row, category, doubles):
+    if doubles or category in ("other", "unknown"):
+        return None
+    slam = category == "atp" and not row["qualifying"] and tennis.SLAMS.search(row["tournament"] or "")
+    return 3 if slam else 2
 
 
 def chosen_surfaces(con):
@@ -202,8 +244,8 @@ def matches():
         rows = con.execute("SELECT * FROM matches WHERE commence>=? AND commence<? ORDER BY commence, id",
                            (low, high)).fetchall()
         chosen, last_success, stages = chosen_surfaces(con), db.get_meta(con, "last_success"), itf_stages(con)
-        hidden = duplicates(rows)
-        rows = [r for r in rows if r["id"] not in hidden]
+        rows = merge(rows, *merge_data(con))
+
         ids = [r["id"] for r in rows]
         single = book not in ("avg", "best")
         # « best » compare la meilleure cote actuelle à l'ouverture moyenne.
@@ -243,12 +285,22 @@ def matches():
                                                       sorted(titles.items(), key=lambda x: x[1].lower())])
 
 
+def around(commence):
+    start = db.parse_iso(commence)
+    return db.iso(start - timedelta(hours=12)), db.iso(start + timedelta(hours=12))
+
+
 @app.get("/api/match/<match_id>")
 def match_detail(match_id):
     with db.connect() as con:
         row = con.execute("SELECT * FROM matches WHERE id=?", (match_id,)).fetchone()
         if not row:
             abort(404)
+        day = [r for r in con.execute("SELECT * FROM matches WHERE commence BETWEEN ? AND ?", around(row["commence"]))
+               if r["id"] != row["id"] and tennis.same_match((r["home"], r["away"]), (row["home"], row["away"]))]
+        row = dict(row)
+        for other in day:
+            take_result(row, other, tennis.same_match((other["home"], other["away"]), (row["home"], row["away"])) == "flipped")
         item = describe(row, chosen_surfaces(con), db.get_meta(con, "last_success"), itf_stages(con))
         books = []
         for q in con.execute("SELECT q.*, b.title FROM quotes q LEFT JOIN books b ON b.key=q.book "
