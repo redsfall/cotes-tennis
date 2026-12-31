@@ -2,24 +2,25 @@ name: Relevé des cotes
 
 on:
   schedule:
-    - cron: "7,17,27,37,47,57 * * * *"   # toutes les 10 minutes environ, GitHub peut prendre du retard
+    - cron: "7,37 * * * *"   # secours : relance la chaîne si elle s'est arrêtée
   workflow_dispatch:
   push:
     branches: [main]
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: cotes
-  cancel-in-progress: false
 
 jobs:
   publier:
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    concurrency:
+      group: cotes
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.pages.outputs.page_url }}
@@ -57,3 +58,36 @@ jobs:
 
       - id: pages
         uses: actions/deploy-pages@v5
+
+  # Prépare le relevé suivant. L'environnement « pause » impose 8 minutes d'attente, sans occuper de machine.
+  # Pour tout arrêter : onglet Actions, « Relevé des cotes », menu « ... », Disable workflow.
+  suivant:
+    needs: publier
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    environment: pause
+    steps:
+      - name: Lancer le relevé suivant
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          started=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
+          elapsed=$(( $(date +%s) - $(date -d "$started" +%s) ))
+          if [ "$elapsed" -lt 300 ]; then
+            echo "::error::Pause absente (${elapsed} s) : chaîne arrêtée pour protéger le quota."
+            exit 1
+          fi
+          newest=$(gh run list --workflow cotes.yml --limit 1 --json databaseId --jq '.[0].databaseId')
+          if [ "$newest" != "$GITHUB_RUN_ID" ]; then
+            echo "Un relevé plus récent a pris la suite."
+            exit 0
+          fi
+          for try in 1 2 3; do
+            gh workflow run cotes.yml --ref main && exit 0
+            sleep 20
+          done
+          exit 1
